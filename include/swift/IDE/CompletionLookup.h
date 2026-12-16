@@ -325,8 +325,6 @@ public:
 
   void addImportModuleNames();
 
-  void addFileDefaultSpecifiers();
-
   SemanticContextKind getSemanticContext(const Decl *D,
                                          DeclVisibilityKind Reason,
                                          DynamicLookupInfo dynamicLookupInfo);
@@ -599,8 +597,6 @@ public:
   void getPrecedenceGroupCompletions(
       CodeCompletionCallbacks::PrecedenceGroupCompletionKind SK);
 
-  void getPoundAvailablePlatformCompletions();
-
   /// \p Loc is the location of the code completin token.
   /// \p isForDeclResult determines if were are spelling out the result type
   /// of a declaration.
@@ -619,6 +615,10 @@ public:
 
   void getOptionalBindingCompletions(SourceLoc Loc);
 };
+
+/// Add the platform names that can be the first argument of \c @available and
+/// \c #available to \p Sink.
+void addAvailabilityPlatformCompletions(CodeCompletionResultSink &Sink);
 
 } // end namespace ide
 } // end namespace swift

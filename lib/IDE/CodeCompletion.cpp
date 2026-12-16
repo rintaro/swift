@@ -357,7 +357,6 @@ void CodeCompletionCallbacksImpl::completeForEachSequenceBeginning(
 void CodeCompletionCallbacksImpl::completeForEachInKeyword() {
   assert(P.Tok.is(tok::code_complete));
   Desc.Kind = CompletionKind::ForEachInKw;
-  Desc.CurDeclContext = P.CurDeclContext;
 }
 
 void CodeCompletionCallbacksImpl::completePostfixExpr(CodeCompletionExpr *E,
@@ -389,7 +388,6 @@ void CodeCompletionCallbacksImpl::completeExprKeyPath(KeyPathExpr *KPE,
 
 void CodeCompletionCallbacksImpl::completePoundAvailablePlatform() {
   Desc.Kind = CompletionKind::PoundAvailablePlatform;
-  Desc.CurDeclContext = P.CurDeclContext;
 }
 
 void CodeCompletionCallbacksImpl::completeTypePossibleFunctionParamBeginning() {
@@ -429,7 +427,6 @@ void CodeCompletionCallbacksImpl::completeDeclAttrParam(
 void CodeCompletionCallbacksImpl::completeEffectsSpecifier(bool hasAsync,
                                                            bool hasThrows) {
   Desc.Kind = CompletionKind::EffectsSpecifier;
-  Desc.CurDeclContext = P.CurDeclContext;
   Desc.ParsedKeywords.clear();
   if (hasAsync)
     Desc.ParsedKeywords.emplace_back("async");
@@ -475,7 +472,6 @@ void CodeCompletionCallbacksImpl::completeTypeSimpleInverted() {
 
 void CodeCompletionCallbacksImpl::completeCaseStmtKeyword() {
   Desc.Kind = CompletionKind::CaseStmtKeyword;
-  Desc.CurDeclContext = P.CurDeclContext;
 }
 
 void CodeCompletionCallbacksImpl::completeCaseStmtBeginning(CodeCompletionExpr *E) {
@@ -509,7 +505,6 @@ void CodeCompletionCallbacksImpl::completeImportDecl(
 
 void CodeCompletionCallbacksImpl::completeFileDefaultDecl() {
   Desc.Kind = CompletionKind::FileDefault;
-  Desc.CurDeclContext = P.CurDeclContext;
 }
 
 void CodeCompletionCallbacksImpl::completeUnresolvedMember(CodeCompletionExpr *E,
@@ -566,7 +561,6 @@ void CodeCompletionCallbacksImpl::completePlatformCondition() {
 }
 
 void CodeCompletionCallbacksImpl::completeAfterIfStmtElse() {
-  Desc.CurDeclContext = P.CurDeclContext;
   Desc.Kind = CompletionKind::AfterIfStmtElse;
 }
 
@@ -600,7 +594,6 @@ void CodeCompletionCallbacksImpl::completeStmtLabel(StmtKind ParentKind) {
 
 void CodeCompletionCallbacksImpl::completeForEachPatternBeginning(
     bool hasTry, bool hasAwait, bool hasUnsafe) {
-  Desc.CurDeclContext = P.CurDeclContext;
   Desc.Kind = CompletionKind::ForEachPatternBeginning;
   Desc.ParsedKeywords.clear();
   if (hasTry)
@@ -830,6 +823,62 @@ static void addCaseStmtKeywords(CodeCompletionResultSink &Sink) {
   addKeyword(Sink, "default", CodeCompletionKeywordKind::kw_default);
 }
 
+static void addEffectsSpecifierKeywords(CodeCompletionResultSink &Sink,
+                                        ArrayRef<StringRef> ParsedKeywords) {
+  if (!llvm::is_contained(ParsedKeywords, "async"))
+    addKeyword(Sink, "async", CodeCompletionKeywordKind::None);
+  if (!llvm::is_contained(ParsedKeywords, "throws"))
+    addKeyword(Sink, "throws", CodeCompletionKeywordKind::kw_throws);
+}
+
+static void addFileDefaultSpecifiers(CodeCompletionResultSink &Sink) {
+  for (auto specifier :
+       {"@MainActor", "nonisolated", "@available", "@diagnose"}) {
+    CodeCompletionResultBuilder Builder(Sink, CodeCompletionResultKind::Keyword,
+                                        SemanticContextKind::None);
+    Builder.addTextChunk(specifier);
+  }
+}
+
+/// Add the results for \p Kind to \p Sink if they depend only on the kind
+/// and \p ParsedKeywords, without needing the AST.
+///
+/// \returns true if \p Kind is such a completion kind.
+static bool addSyntacticCompletionResults(CompletionKind Kind,
+                                          ArrayRef<StringRef> ParsedKeywords,
+                                          CodeCompletionResultSink &Sink) {
+  switch (Kind) {
+  case CompletionKind::AfterIfStmtElse:
+    addKeyword(Sink, "if", CodeCompletionKeywordKind::kw_if);
+    return true;
+  case CompletionKind::CaseStmtKeyword:
+    addCaseStmtKeywords(Sink);
+    return true;
+  case CompletionKind::EffectsSpecifier:
+    addEffectsSpecifierKeywords(Sink, ParsedKeywords);
+    return true;
+  case CompletionKind::ForEachPatternBeginning:
+    if (!llvm::is_contained(ParsedKeywords, "try"))
+      addKeyword(Sink, "try", CodeCompletionKeywordKind::kw_try);
+    if (!llvm::is_contained(ParsedKeywords, "await"))
+      addKeyword(Sink, "await", CodeCompletionKeywordKind::None);
+    addKeyword(Sink, "var", CodeCompletionKeywordKind::kw_var);
+    addKeyword(Sink, "case", CodeCompletionKeywordKind::kw_case);
+    return true;
+  case CompletionKind::ForEachInKw:
+    addKeyword(Sink, "in", CodeCompletionKeywordKind::kw_in);
+    return true;
+  case CompletionKind::FileDefault:
+    addFileDefaultSpecifiers(Sink);
+    return true;
+  case CompletionKind::PoundAvailablePlatform:
+    addAvailabilityPlatformCompletions(Sink);
+    return true;
+  default:
+    return false;
+  }
+}
+
 static void addLetVarKeywords(CodeCompletionResultSink &Sink) {
   addKeyword(Sink, "let", CodeCompletionKeywordKind::kw_let);
   addKeyword(Sink, "var", CodeCompletionKeywordKind::kw_var);
@@ -938,21 +987,21 @@ addClosureSignatureKeywordsIfApplicable(CodeCompletionResultSink &Sink,
 
 void CodeCompletionPerformer::addKeywords(CodeCompletionResultSink &Sink,
                                           bool MaybeFuncBody) {
-  auto addEffectsSpecifierKeywords = [&] {
-    if (!llvm::is_contained(Desc.ParsedKeywords, "async"))
-      addKeyword(Sink, "async", CodeCompletionKeywordKind::None);
-    if (!llvm::is_contained(Desc.ParsedKeywords, "throws"))
-      addKeyword(Sink, "throws", CodeCompletionKeywordKind::kw_throws);
-  };
-
   switch (Desc.Kind) {
+  case CompletionKind::AfterIfStmtElse:
+  case CompletionKind::CaseStmtKeyword:
+  case CompletionKind::EffectsSpecifier:
+  case CompletionKind::ForEachPatternBeginning:
+  case CompletionKind::ForEachInKw:
+  case CompletionKind::FileDefault:
+  case CompletionKind::PoundAvailablePlatform:
+    llvm_unreachable("handled by addSyntacticCompletionResults");
+
   case CompletionKind::None:
   case CompletionKind::DotExpr:
   case CompletionKind::AttributeDeclParen:
   case CompletionKind::AttributeBegin:
-  case CompletionKind::PoundAvailablePlatform:
   case CompletionKind::Import:
-  case CompletionKind::FileDefault:
   case CompletionKind::UnresolvedMember:
   case CompletionKind::AfterPoundExpr:
   case CompletionKind::AfterPoundDirective:
@@ -965,10 +1014,6 @@ void CodeCompletionPerformer::addKeywords(CodeCompletionResultSink &Sink,
   case CompletionKind::TypeAttrBeginning:
   case CompletionKind::TypeAttrInheritanceBeginning:
   case CompletionKind::OptionalBinding:
-    break;
-
-  case CompletionKind::EffectsSpecifier:
-    addEffectsSpecifierKeywords();
     break;
 
   case CompletionKind::AccessorBeginning: {
@@ -1024,10 +1069,6 @@ void CodeCompletionPerformer::addKeywords(CodeCompletionResultSink &Sink,
     // argument label.
     break;
 
-  case CompletionKind::CaseStmtKeyword:
-    addCaseStmtKeywords(Sink);
-    break;
-
   case CompletionKind::PostfixExpr:
     // Suggest 'in' for '{ value <HERE>'.
     if (Desc.HasSpace)
@@ -1043,7 +1084,7 @@ void CodeCompletionPerformer::addKeywords(CodeCompletionResultSink &Sink,
     // Suggest effects specifiers after a tuple type because it may be
     // intended as a parameter list.
     if (isa_and_nonnull<TupleTypeRepr>(Desc.ParsedTypeLoc.getTypeRepr())) {
-      addEffectsSpecifierKeywords();
+      addEffectsSpecifierKeywords(Sink, Desc.ParsedKeywords);
     }
     break;
 
@@ -1100,19 +1141,6 @@ void CodeCompletionPerformer::addKeywords(CodeCompletionResultSink &Sink,
     break;
   }
 
-  case CompletionKind::AfterIfStmtElse:
-    addKeyword(Sink, "if", CodeCompletionKeywordKind::kw_if);
-    break;
-  case CompletionKind::ForEachPatternBeginning:
-    if (!llvm::is_contained(Desc.ParsedKeywords, "try"))
-      addKeyword(Sink, "try", CodeCompletionKeywordKind::kw_try);
-    if (!llvm::is_contained(Desc.ParsedKeywords, "await"))
-      addKeyword(Sink, "await", CodeCompletionKeywordKind::None);
-    addKeyword(Sink, "var", CodeCompletionKeywordKind::kw_var);
-    addKeyword(Sink, "case", CodeCompletionKeywordKind::kw_case);
-    break;
-  case CompletionKind::ForEachInKw:
-    addKeyword(Sink, "in", CodeCompletionKeywordKind::kw_in);
   }
 }
 
@@ -1642,6 +1670,16 @@ void CodeCompletionPerformer::perform() {
     return;
   }
 
+  // Some completion kinds don't need the AST, including the declaration
+  // context.
+  if (addSyntacticCompletionResults(Desc.Kind, Desc.ParsedKeywords,
+                                    CompletionContext.getResultSink())) {
+    CompletionContext.typeContextKind =
+        CodeCompletionContext::TypeContextKind::None;
+    Consumer.handleResults(CompletionContext);
+    return;
+  }
+
   bool MaybeFuncBody = true;
   if (Desc.CurDeclContext) {
     auto *CD = Desc.CurDeclContext->getLocalContext();
@@ -1723,6 +1761,13 @@ void CodeCompletionPerformer::perform() {
   case CompletionKind::ReturnStmtExpr:
   case CompletionKind::YieldStmtExpr:
   case CompletionKind::ThenStmtExpr:
+  case CompletionKind::AfterIfStmtElse:
+  case CompletionKind::CaseStmtKeyword:
+  case CompletionKind::EffectsSpecifier:
+  case CompletionKind::ForEachPatternBeginning:
+  case CompletionKind::ForEachInKw:
+  case CompletionKind::FileDefault:
+  case CompletionKind::PoundAvailablePlatform:
     llvm_unreachable("should be already handled");
     return;
 
@@ -1870,19 +1915,11 @@ void CodeCompletionPerformer::perform() {
                                             Desc.AttrParamHasLabel);
     break;
   }
-  case CompletionKind::PoundAvailablePlatform: {
-    Lookup.getPoundAvailablePlatformCompletions();
-    break;
-  }
   case CompletionKind::Import: {
     if (Desc.DotLoc.isValid())
       Lookup.addSubModuleNames(Desc.SubModuleNameVisibilityPairs);
     else
       Lookup.addImportModuleNames();
-    break;
-  }
-  case CompletionKind::FileDefault: {
-    Lookup.addFileDefaultSpecifiers();
     break;
   }
   case CompletionKind::AfterPoundDirective: {
@@ -1936,14 +1973,6 @@ void CodeCompletionPerformer::perform() {
     Lookup.getOptionalBindingCompletions(Loc);
     break;
   }
-
-  case CompletionKind::AfterIfStmtElse:
-  case CompletionKind::CaseStmtKeyword:
-  case CompletionKind::EffectsSpecifier:
-  case CompletionKind::ForEachPatternBeginning:
-  case CompletionKind::ForEachInKw:
-    // Handled earlier by keyword completions.
-    break;
   }
 
   collectCompletionResults(CompletionContext, Lookup, Desc.CurDeclContext,

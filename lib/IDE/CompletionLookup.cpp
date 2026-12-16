@@ -387,15 +387,6 @@ void CompletionLookup::addImportModuleNames() {
   }
 }
 
-void CompletionLookup::addFileDefaultSpecifiers() {
-  for (auto specifier :
-       {"@MainActor", "nonisolated", "@available", "@diagnose"}) {
-    CodeCompletionResultBuilder Builder = makeResultBuilder(
-        CodeCompletionResultKind::Keyword, SemanticContextKind::None);
-    Builder.addTextChunk(specifier);
-  }
-}
-
 SemanticContextKind
 CompletionLookup::getSemanticContext(const Decl *D, DeclVisibilityKind Reason,
                                      DynamicLookupInfo dynamicLookupInfo) {
@@ -2912,13 +2903,7 @@ void CompletionLookup::getAttributeDeclParamCompletions(
     break;
   case ParameterizedDeclAttributeKind::Available:
     if (ParamIndex == 0) {
-      addDeclAttrParamKeyword("*", /*Parameters=*/{}, "Platform", false);
-
-#define AVAILABILITY_PLATFORM(X, PrettyName)                                   \
-  addDeclAttrParamKeyword(swift::platformString(PlatformKind::X),              \
-                          /*Parameters=*/{}, "Platform", false);
-#include "swift/AST/PlatformKinds.def"
-
+      addAvailabilityPlatformCompletions(Sink);
     } else {
       addDeclAttrParamKeyword("unavailable", /*Parameters=*/{}, "", false);
       addDeclAttrParamKeyword("message", /*Parameters=*/{}, "Specify message",
@@ -3105,11 +3090,18 @@ void CompletionLookup::getPrecedenceGroupCompletions(
   llvm_unreachable("not a precedencegroup SyntaxKind");
 }
 
-void CompletionLookup::getPoundAvailablePlatformCompletions() {
-
-  // The platform names should be identical to those in @available.
-  getAttributeDeclParamCompletions(ParameterizedDeclAttributeKind::Available, 0,
-                                   /*HasLabel=*/false);
+void swift::ide::addAvailabilityPlatformCompletions(
+    CodeCompletionResultSink &Sink) {
+  auto addPlatform = [&](StringRef Name) {
+    CodeCompletionResultBuilder Builder(Sink, CodeCompletionResultKind::Keyword,
+                                        SemanticContextKind::None);
+    Builder.addDeclAttrParamKeyword(Name, /*Parameters=*/{}, "Platform",
+                                    /*NeedSpecify=*/false);
+  };
+  addPlatform("*");
+#define AVAILABILITY_PLATFORM(X, PrettyName)                                   \
+  addPlatform(swift::platformString(PlatformKind::X));
+#include "swift/AST/PlatformKinds.def"
 }
 
 void CompletionLookup::getSelfTypeCompletionInDeclContext(
